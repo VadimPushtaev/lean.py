@@ -326,4 +326,15 @@ def powInt (base : Int) (exp : Int) : IO Int := do
   init ()
   (← Py.pow (← Py.ofInt64 base) (← Py.ofInt64 exp)).toInt
 
+structure TestRecord where
+  label : String
+  value : Option Nat := none
+  deriving Repr
+
+derive_python TestRecord
+
+@[python "py_test_records"]
+def testRecords (_ : Unit) : IO (Array TestRecord × Option String) :=
+  pure (#[⟨"first", none⟩, ⟨"second", some 0⟩], none)
+
 #export_python_registry "TestLib"

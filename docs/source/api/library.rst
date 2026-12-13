@@ -175,3 +175,17 @@ converts method arguments by parameter name and ``results`` converts results by
 method name. Lean values are built on the calling thread. Hashable constructor
 arguments share a bounded per-thread cache. Unhashable arguments are converted
 on every call.
+
+Returning records
+-----------------
+
+For a boxed, multi-field Lean structure registered with ``derive_python``,
+``Record = lib.record_class("App.Record")`` generates a frozen Python dataclass
+in the caller's module. Subsequent results from that library, including array
+elements and optional values, use this class. Field names and defaults of
+``none`` come from Lean. Other Lean defaults are required constructor arguments
+in Python. Call this at module scope to make the class picklable under its name.
+
+Pass a field converter such as ``decode={"path": to_path}`` to translate a
+returned field into its public Python type. This API configures return values;
+the library's existing constructors still supply inputs for Lean calls.

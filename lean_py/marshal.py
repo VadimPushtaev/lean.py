@@ -431,6 +431,7 @@ class Marshaller:
         self._lean_object_ptr = self._structs["_LeanObjectPtr"]
         self._cache: dict[str, TypeWrapper] = {}
         self._smart_ctors = _build_smart_ctors(self.ffi)
+        self.record_decoders: dict[str, Callable] = {}
 
     # -- helpers -------------------------------------------------------------
 
@@ -801,9 +802,10 @@ class Marshaller:
             inner = self.wrapper_for(t.elem)  # type: ignore[arg-type]
 
             def from_lean(p):
-                xs = self._lean_array_to_py(p, inner)
-                ffi.lean_dec(p)
-                return xs
+                try:
+                    return self._lean_array_to_py(p, inner)
+                finally:
+                    ffi.lean_dec(p)
 
             def to_lean(xs):
                 return self._py_to_lean_array(xs, inner)
@@ -815,18 +817,20 @@ class Marshaller:
 
             def from_lean(p):
                 # List α: ctor 0 is `nil`, ctor 1 is `cons head tail`.
-                out = []
-                cur = p
-                while True:
-                    tag = _ctor_tag(ffi, cur)
-                    if tag == 0:
-                        break
-                    head = _ctor_get(ffi, cur, 0)
-                    ffi.lean_inc(head)
-                    out.append(inner.from_lean(head))
-                    cur = _ctor_get(ffi, cur, 1)
-                ffi.lean_dec(p)
-                return out
+                try:
+                    out = []
+                    cur = p
+                    while True:
+                        tag = _ctor_tag(ffi, cur)
+                        if tag == 0:
+                            break
+                        head = _ctor_get(ffi, cur, 0)
+                        ffi.lean_inc(head)
+                        out.append(inner.from_lean(head))
+                        cur = _ctor_get(ffi, cur, 1)
+                    return out
+                finally:
+                    ffi.lean_dec(p)
 
             def to_lean(xs):
                 items = list(xs)
@@ -851,9 +855,10 @@ class Marshaller:
                     return None
                 inner_ptr = _ctor_get(ffi, p, 0)
                 ffi.lean_inc(inner_ptr)
-                v = inner.from_lean(inner_ptr)
-                ffi.lean_dec(p)
-                return v
+                try:
+                    return inner.from_lean(inner_ptr)
+                finally:
+                    ffi.lean_dec(p)
 
             def to_lean(v):
                 if v is None:
@@ -871,12 +876,13 @@ class Marshaller:
             def from_lean(p):
                 a_ptr = _ctor_get(ffi, p, 0)
                 b_ptr = _ctor_get(ffi, p, 1)
-                ffi.lean_inc(a_ptr)
-                ffi.lean_inc(b_ptr)
-                a = wa.from_lean(a_ptr)
-                b = wb.from_lean(b_ptr)
-                ffi.lean_dec(p)
-                return (a, b)
+                try:
+                    ffi.lean_inc(a_ptr)
+                    a = wa.from_lean(a_ptr)
+                    ffi.lean_inc(b_ptr)
+                    return (a, wb.from_lean(b_ptr))
+                finally:
+                    ffi.lean_dec(p)
 
             def to_lean(pr):
                 a, b = pr
@@ -980,9 +986,12 @@ class Marshaller:
                 )
 
             def from_lean(p):
-                v = self._decode_inductive(ti, p)
-                ffi.lean_dec(p)
-                return v
+                try:
+                    v = self._decode_inductive(ti, p)
+                finally:
+                    ffi.lean_dec(p)
+                decode = self.record_decoders.get(ti.name)
+                return decode(v.fields) if decode is not None else v
 
             def to_lean(v):
                 return self._encode_inductive(ti, v)

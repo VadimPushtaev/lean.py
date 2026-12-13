@@ -273,6 +273,8 @@ class TypeInfo:
     isStructure: bool
     isEnum: bool
     ctors: tuple[CtorInfo, ...]
+    fieldNames: tuple[str, ...] = ()
+    noneDefaults: tuple[str, ...] = ()
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> TypeInfo:
@@ -281,6 +283,8 @@ class TypeInfo:
             isStructure=bool(data.get("isStructure", False)),
             isEnum=bool(data.get("isEnum", False)),
             ctors=tuple(CtorInfo.from_json(c) for c in data["ctors"]),
+            fieldNames=tuple(data.get("fieldNames", ())),
+            noneDefaults=tuple(data.get("noneDefaults", ())),
         )
 
 

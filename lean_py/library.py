@@ -21,11 +21,13 @@ The library:
 from __future__ import annotations
 
 import ctypes
+import inspect
 import os
 import subprocess
 import sys
 from collections.abc import Callable
 from ctypes import POINTER, c_uint8, c_void_p
+from dataclasses import field, make_dataclass
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +35,7 @@ from lean_py._runtime import get_structs
 from lean_py.base_types import LeanObject
 from lean_py.lean_ffi import get_lean_ffi
 from lean_py.marshal import LeanInductiveValue, Marshaller, TypeWrapper, _CtorMeta
-from lean_py.registry import FuncInfo, LibraryRegistry, TypeInfo
+from lean_py.registry import FuncInfo, LibraryRegistry, TypeInfo, py_ident
 from lean_py.utils import lean_lib_dir, run_command, shared_lib_extension
 from lean_py.value_class import build_value_class
 
@@ -581,6 +583,62 @@ class LeanLibrary:
         if key in self._types:
             return self._types[key]
         raise KeyError(key)
+
+    def record_class(self, name: str, *, decode: dict[str, Callable] | None = None) -> type:
+        """Expose a returned Lean structure as a frozen dataclass, including in containers.
+
+        Register once per library, using the fully qualified Lean name. A field
+        decoder can translate a wire value into its public Python type.
+        """
+        ti = self.registry.find_type(name)
+        if ti is None or not ti.isStructure:
+            raise ValueError(f"No registered Lean structure {name!r}")
+        ctor = ti.ctors[0]
+        if len(ctor.fields) != len(ti.fieldNames) or len(ctor.fields) < 2:
+            raise ValueError(
+                "record_class requires reflected fields and a boxed multi-field record"
+            )
+        if name in self.marshaller.record_decoders:
+            raise ValueError(f"A record class is already registered for {name}")
+        converters = dict(decode or {})
+        unknown = converters.keys() - set(ti.fieldNames)
+        if unknown:
+            raise ValueError(f"Unknown fields of {name}: {sorted(unknown)}")
+        fields = []
+        defaults = set(ti.noneDefaults)
+        field_names = [py_ident(n) for n in ti.fieldNames]
+        for i, (n, typ) in enumerate(zip(ti.fieldNames, ctor.fields, strict=True)):
+            annotation: Any = typ.python_annotation()
+            converter = converters.get(n)
+            if isinstance(converter, type):
+                annotation = converter
+            elif converter is not None:
+                try:
+                    annotation = inspect.signature(converter).return_annotation
+                except (TypeError, ValueError):
+                    annotation = Any
+                if annotation is inspect.Signature.empty:
+                    annotation = Any
+            # A defaulted field before a required one must be keyword-only in a dataclass.
+            default = (
+                field(default=None, kw_only=any(k not in defaults for k in ti.fieldNames[i + 1 :]))
+                if n in defaults
+                else field()
+            )
+            fields.append((field_names[i], annotation, default))
+        cls = make_dataclass(
+            py_ident(name), fields, frozen=True, module=sys._getframe(1).f_globals["__name__"]
+        )
+        field_converters = [(py_ident(n), convert) for n, convert in converters.items()]
+
+        def from_fields(values):
+            attrs = dict(zip(field_names, values, strict=True))
+            for key, convert in field_converters:
+                attrs[key] = convert(attrs[key])
+            return cls(**attrs)
+
+        self.marshaller.record_decoders[name] = from_fields
+        return cls
 
     def value_class(
         self,

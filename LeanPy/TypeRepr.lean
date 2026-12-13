@@ -110,6 +110,10 @@ structure TypeInfo where
   isEnum      : Bool := false
   /-- Constructors, indexed by tag. -/
   ctors       : Array CtorInfo := #[]
+  /-- Direct structure fields in constructor order. -/
+  fieldNames  : Array String := #[]
+  /-- Fields whose Lean default reduces to Option.none. -/
+  noneDefaults : Array String := #[]
   deriving Inhabited
 
 def TypeInfo.toJson (t : TypeInfo) : Json :=
@@ -117,7 +121,9 @@ def TypeInfo.toJson (t : TypeInfo) : Json :=
     ("name",        Json.str (toString t.name)),
     ("isStructure", Json.bool t.isStructure),
     ("isEnum",      Json.bool t.isEnum),
-    ("ctors",       Json.arr (t.ctors.map (fun c => c.toJson)))
+    ("ctors",       Json.arr (t.ctors.map (fun c => c.toJson))),
+    ("fieldNames",  Json.arr (t.fieldNames.map Json.str)),
+    ("noneDefaults", Json.arr (t.noneDefaults.map Json.str))
   ]
 
 instance : ToJson TypeInfo := ⟨TypeInfo.toJson⟩

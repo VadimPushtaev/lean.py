@@ -157,7 +157,18 @@ def buildTypeInfo (env : Environment) (n : Name) : MetaM TypeInfo := do
     if !fields.isEmpty then isEnum := false
     let cname' := cname.componentsRev.head?.map toString |>.getD (toString cname)
     ctors := ctors.push { name := cname', tag := idx, fields }
-  return { name := n, isStructure, isEnum, ctors }
+  let fields := if isStructure then getStructureFields env n else #[]
+  let mut noneDefaults := #[]
+  for field in fields do
+    if let some fn := getDefaultFnForField? env n field then
+      if let some value := (env.find? fn).bind (·.value?) then
+        let isNone ← lambdaTelescope value fun _ body => do
+          return (← whnf body).isAppOf ``Option.none
+        if isNone then noneDefaults := noneDefaults.push field.toString
+  return {
+    name := n, isStructure, isEnum, ctors, noneDefaults
+    fieldNames := fields.map Name.toString
+  }
 
 /-- Add a type to the registry. To allow recursive `derive_python` (where
 a type references itself in one of its constructors), we first register
